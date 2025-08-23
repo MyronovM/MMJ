@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>FW drop</title>
+<style>
+  :root {
+    --pad: 16px;
+    --radius: 10px;
+    --transition: 250ms ease;
+  }
+
+  /* Page */
+  html, body {
+    height: 100%;
+    margin: 0;
+  }
+  body {
+    background:#000;
+    color:#fff;
+    font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+    overflow:hidden;
+  }
+
+  /* Splash (logo only) */
+  .splash, .form-wrap {
+    position:absolute;
+    inset:0;
+    display:flex;
+    align-items:center;
+    justify-content:center;
+  }
+  .splash {
+    background:#000;
+    transition: opacity 800ms ease;
+    z-index:2;
+  }
+  .splash img{
+    max-width:min(80vw, 520px);
+    width:100%;
+    height:auto;
+    display:block;
+    filter: drop-shadow(0 0 2px rgba(255,255,255,.15));
+  }
+  .splash.hide { opacity:0; pointer-events:none; }
+
+  /* Form */
+  .form-inner {
+    font-family: "Times New Roman", Times, serif;
+    font-weight: bold;
+    text-transform: uppercase;
+    width:min(92vw, 520px);
+    display:flex;
+    flex-direction:column;
+    gap:14px;
+    opacity:0;
+    transform:translateY(8px);
+    transition: opacity 700ms ease 200ms, transform 700ms ease 200ms;
+  }
+  .form-inner.show { opacity:1; transform:none; }
+
+  h1 {
+    margin:0;
+    font-weight:600;
+    letter-spacing:.06em;
+    text-transform:uppercase;
+    font-size:clamp(22px, 4vw, 28px);
+    text-align:center;
+  }
+
+  .input-wrap{
+    position:relative;
+  }
+  input[type="email"]{
+    width:100%;
+    box-sizing:border-box;
+    padding:14px calc(120px + var(--pad)) 14px var(--pad);
+    background:#0b0b0b;
+    border:1px solid #2a2a2a;
+    border-radius: var(--radius);
+    color:#fff;
+    font-size:16px;
+    outline:none;
+    transition:border-color var(--transition), box-shadow var(--transition);
+  }
+  input::placeholder{ color:#8a8a8a; }
+  input:focus{ border-color:#999; box-shadow:0 0 0 2px rgba(255,255,255,.08) inset; }
+
+  /* Progress button living INSIDE the input */
+  .progress-btn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  height: calc(100% - 12px);
+  min-width: 110px;
+  border: none;
+  border-radius: calc(var(--radius) - 4px);
+  padding: 0;              /* remove extra padding */
+  overflow: hidden;
+  background: none;        /* let the image show fully */
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  transition: opacity var(--transition);
+}
+
+.progress-btn img {
+  width: 100%;             /* fill button */
+  height: 100%;
+  object-fit: contain;     /* or cover, depending on look */
+  pointer-events: none;
+}
+
+
+  .progress-btn.show{
+    opacity:1;
+    pointer-events:auto;
+  }
+  .progress-btn:disabled{ opacity:.7; cursor:not-allowed; }
+
+  /* Progress fill inside the button */
+  .progress-fill{
+    position:absolute;
+    left:0; top:0; bottom:0;
+    width:0%;
+    background:#1f1f1f;
+    opacity:.15;
+    transition: width 1.8s linear;
+  }
+  .progress-btn.loading .progress-fill{ width:100%; }
+
+  .msg{
+    min-height:18px;
+    font-size:13px;
+    color:white;
+    text-align:center;
+  }
+  .msg.error{ color:#ff7676; }
+  .msg.success{ color:white; }
+</style>
+</head>
+<body>
+
+  <!-- SPLASH: just the logo -->
+  <div class="splash" id="splash">
+    <!-- keep this filename next to the HTML file -->
+    <img src="mmjlogo.png" alt="Logo">
+  </div>
+
+  <!-- FORM -->
+  <div class="form-wrap" aria-live="polite">
+    <div class="form-inner" id="formInner">
+        <div id="time" style="text-align:center; font-size:18px; margin-bottom:10px;"></div>
+
+      <h1>FW drop</h1>
+
+      <div class="input-wrap">
+        <input id="email" type="email" inputmode="email" autocomplete="off"
+               placeholder="@gmail.com" aria-label="Email address" />
+        <!-- inside .input-wrap -->
+        <button id="progressBtn" class="progress-btn" type="button">
+        <span class="progress-fill" aria-hidden="true"></span>
+        <img src="mmjlogobutton.png" alt="Notify" />
+        </button>
+
+      </div>
+
+      <div id="msg" class="msg"></div>
+    </div>
+  </div>
+
+<script>
+  const timeEl = document.getElementById("time");
+  let lastSuccessfulTime = null;
+
+  async function fetchTime() {
+  try {
+    const res = await fetch("https://timeapi.io/api/Time/current/zone?timeZone=Europe/Berlin");
+    if (!res.ok) throw new Error("API error");
+
+    const data = await res.json();
+    const date = new Date(data.year, data.month - 1, data.day, data.hour, data.minute);
+
+    const dateOptions = { day: '2-digit', month: 'short', year: 'numeric' };
+    const timeOptions = { hour: '2-digit', minute: '2-digit' };
+
+    const formatted = `${date.toLocaleDateString("en-GB", dateOptions)} ${date.toLocaleTimeString("de-DE", timeOptions)}`;
+    document.getElementById("time").textContent = `${formatted} FM`;
+    lastSuccessfulTime = formatted;
+
+  } catch (err) {
+    if (lastSuccessfulTime) {
+      document.getElementById("time").textContent = `${lastSuccessfulTime} FM`;
+    } else {
+      document.getElementById("time").textContent = "Time unavailable";
+    }
+  }
+}
+
+  // Fetch immediately and update every 6s
+  fetchTime();
+  setInterval(fetchTime, 20000);
+
+
+  // --- Splash timing ---
+  const splash = document.getElementById('splash');
+  const formInner = document.getElementById('formInner');
+
+  // Show splash, then fade it out and reveal form
+  setTimeout(() => { splash.classList.add('hide'); }, 4000); // keep logo 2s
+  setTimeout(() => { formInner.classList.add('show'); }, 4600);
+
+  // --- Email validation & progress button logic ---
+  const emailInput = document.getElementById('email');
+  const btn = document.getElementById('progressBtn');
+  const msg = document.getElementById('msg');
+
+  const isValidGmail = (value) => {
+    // must be a standard email and end with @gmail.com
+    const basic = /^[^\s@]+@[^\s@]+\.[^\s@]+$/i.test(value);
+    const endsGmail = /@gmail\.com$/i.test(value);
+    return basic && endsGmail;
+  };
+
+  emailInput.addEventListener('input', () => {
+    const v = emailInput.value.trim();
+    if (v.length === 0) {
+      btn.classList.remove('show');
+      msg.textContent = '';
+      msg.className = 'msg';
+      return;
+    }
+    if (isValidGmail(v)) {
+      btn.classList.add('show');
+     
+    } else {
+      btn.classList.remove('show');
+    }
+  });
+
+  btn.addEventListener('click', () => {
+    if (!isValidGmail(emailInput.value.trim())) return;
+
+    // Start loading animation
+    btn.classList.add('loading');
+    btn.disabled = true;
+    msg.textContent = 'Submitting…';
+
+    // Simulate an async request (2s). Replace with real fetch() call.
+    setTimeout(() => {
+      btn.classList.remove('loading');
+      btn.disabled = false;
+      msg.textContent = 'You’re on the list. We’ll email you for the drop.';
+      msg.className = 'msg success';
+      // TODO: send emailInput.value to your backend/Mailchimp here
+      // fetch('/api/subscribe', { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify({email: emailInput.value}) })
+    }, 3000);
+  });
+</script>
+</body>
+</html> 

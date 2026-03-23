@@ -144,6 +144,7 @@
   }
   .msg.error{ color:#ff7676; }
   .msg.success{ color:white; }
+
 </style>
 </head>
 <body>
@@ -151,7 +152,7 @@
   <!-- SPLASH: just the logo -->
   <div class="splash" id="splash">
     <!-- keep this filename next to the HTML file -->
-    <img src="mmjlogo.png" alt="Logo">
+    <img src="images/mmjlogo.png" alt="Logo">
   </div>
 
   <!-- FORM -->
@@ -167,12 +168,45 @@
         <!-- inside .input-wrap -->
         <button id="progressBtn" class="progress-btn" type="button">
         <span class="progress-fill" aria-hidden="true"></span>
-        <img src="mmjlogobutton.png" alt="Notify" />
+        <img src="images/mmjlogobutton.png" alt="Notify" />
         </button>
 
       </div>
 
       <div id="msg" class="msg"></div>
+
+      <div style="text-align:center; margin-top:-4px;">
+        <span id="diceLink" style="font-size:13px; text-decoration:underline; cursor:pointer; color:#aaa; font-family: system-ui, -apple-system, sans-serif; text-transform:none; font-weight:normal; letter-spacing:normal;">Roll the dice</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- DICE PAGE — canvas-based, zero CSS 3D transforms -->
+  <div id="dicePage" style="
+    position:fixed; inset:0; background:#000; z-index:10;
+    display:none; flex-direction:column; align-items:center; justify-content:center; gap:40px;
+  ">
+    <div style="display:flex; gap:clamp(20px, 8vmin, 60px); align-items:center;">
+      <canvas id="dice1"></canvas>
+      <canvas id="dice2"></canvas>
+    </div>
+    <button id="rollBtn" style="
+      padding:12px 40px; background:#fff; color:#000;
+      border:none; border-radius:10px; font-size:16px;
+      font-family: system-ui, sans-serif; font-weight:600;
+      cursor:pointer; letter-spacing:.05em; text-transform:uppercase;
+    ">Roll</button>
+    <span id="diceBack" style="font-size:13px; text-decoration:underline; cursor:pointer; color:#aaa;">Go back</span>
+    <div id="berndWrap" style="position:absolute; bottom:16px; right:16px; width:64px; height:64px; cursor:pointer; touch-action:none;">
+      <img id="bernd" src="images/bernd-das-astrobrot.png" alt=""
+        style="width:100%; height:100%; object-fit:contain; user-select:none;
+               transition: transform 300ms ease, filter 300ms ease; display:block;"
+        draggable="false" />
+      <!-- hold progress ring -->
+      <svg id="berndRing" style="position:absolute;inset:0;width:64px;height:64px;transform:rotate(-90deg);opacity:0;transition:opacity 150ms;" viewBox="0 0 64 64">
+        <circle cx="32" cy="32" r="29" fill="none" stroke="#fff" stroke-width="3"
+          stroke-dasharray="182" stroke-dashoffset="182" id="berndArc"/>
+      </svg>
     </div>
   </div>
 
@@ -242,6 +276,253 @@
      
     } else {
       btn.classList.remove('show');
+    }
+  });
+
+  // --- Canvas 3D Dice (no CSS 3D transforms — zero compositing side-effects) ---
+  const TAU = Math.PI * 2;
+
+  // Rotation matrices
+  function rotY(v, a) {
+    const c = Math.cos(a), s = Math.sin(a);
+    return [v[0]*c + v[2]*s, v[1], -v[0]*s + v[2]*c];
+  }
+  function rotX(v, a) {
+    const c = Math.cos(a), s = Math.sin(a);
+    return [v[0], v[1]*c - v[2]*s, v[1]*s + v[2]*c];
+  }
+  function rot3D(v, rx, ry) { return rotX(rotY(v, ry), rx); }
+
+  // Orthographic projection (flip y for canvas)
+  function proj(v, cx, cy, sc) { return [cx + v[0]*sc, cy - v[1]*sc]; }
+
+  function lerp2(a, b, t) { return [a[0]+(b[0]-a[0])*t, a[1]+(b[1]-a[1])*t]; }
+
+  // Each face: faceNum, normal, 4 vertices in [TL,TR,BR,BL] order when facing viewer
+  const CUBE = [
+    { n:1, norm:[0,0,1],   v:[[-1,1,1],  [1,1,1],  [1,-1,1], [-1,-1,1]]  }, // front
+    { n:6, norm:[0,0,-1],  v:[[1,1,-1],  [-1,1,-1],[-1,-1,-1],[1,-1,-1]] }, // back
+    { n:3, norm:[1,0,0],   v:[[1,1,1],   [1,1,-1], [1,-1,-1],[1,-1,1]]   }, // right
+    { n:4, norm:[-1,0,0],  v:[[-1,1,-1], [-1,1,1], [-1,-1,1],[-1,-1,-1]] }, // left
+    { n:2, norm:[0,1,0],   v:[[-1,1,1],  [1,1,1],  [1,1,-1], [-1,1,-1]]  }, // top
+    { n:5, norm:[0,-1,0],  v:[[-1,-1,-1],[1,-1,-1],[1,-1,1], [-1,-1,1]]  }, // bottom
+  ];
+
+  const DOTS = {
+    1: [[.5,.5]],
+    2: [[.75,.25],[.25,.75]],
+    3: [[.75,.25],[.5,.5],[.25,.75]],
+    4: [[.25,.25],[.75,.25],[.25,.75],[.75,.75]],
+    5: [[.25,.25],[.75,.25],[.5,.5],[.25,.75],[.75,.75]],
+    6: [[.25,.25],[.75,.25],[.25,.5],[.75,.5],[.25,.75],[.75,.75]],
+  };
+
+  // Target angles (radians) for each face to face the viewer
+  const FACE_ANGLES = {
+    1: [0, 0],           2: [Math.PI/2, 0],
+    3: [0, -Math.PI/2],  4: [0, Math.PI/2],
+    5: [-Math.PI/2, 0],  6: [0, Math.PI],
+  };
+
+  // dotsMode: 'all' = dots on every visible face, 'front' = only the most forward-facing face
+  function drawDie(canvas, rx, ry, dotsMode) {
+    const ctx = canvas.getContext('2d');
+    const W = canvas.width, H = canvas.height;
+    const cx = W/2, cy = H/2, sc = W * 0.30;
+    ctx.clearRect(0, 0, W, H);
+
+    const visible = CUBE.map(face => {
+      const rn = rot3D(face.norm, rx, ry);
+      if (rn[2] <= 0) return null;
+      const rv = face.v.map(v => rot3D(v, rx, ry));
+      const avgZ = rv.reduce((s,v) => s + v[2], 0) / 4;
+      return { ...face, rn, avgZ, pts: rv.map(v => proj(v, cx, cy, sc)) };
+    }).filter(Boolean).sort((a,b) => a.avgZ - b.avgZ);
+
+    // face with highest rn[2] is the one most directly facing the viewer
+    const frontFaceN = visible.reduce((best, f) => f.rn[2] > (best?.rn[2] ?? 0) ? f : best, null)?.n;
+
+    for (const { n, rn, pts } of visible) {
+      const [tl, tr, br, bl] = pts;
+
+      ctx.beginPath();
+      ctx.moveTo(tl[0],tl[1]); ctx.lineTo(tr[0],tr[1]);
+      ctx.lineTo(br[0],br[1]); ctx.lineTo(bl[0],bl[1]);
+      ctx.closePath();
+      const shade = Math.floor((0.3 + rn[2] * 0.6) * 58);
+      ctx.fillStyle = `rgb(${shade},${shade},${shade})`;
+      ctx.fill();
+      ctx.strokeStyle = '#666'; ctx.lineWidth = 1.5; ctx.stroke();
+
+      const drawDots = dotsMode === 'all' || (dotsMode === 'front' && n === frontFaceN);
+      if (!drawDots) continue;
+      ctx.fillStyle = '#fff';
+      const dotR = Math.max(3.5, sc * 0.115 * rn[2]);
+      for (const [u, v] of DOTS[n]) {
+        const pos = lerp2(lerp2(tl, tr, u), lerp2(bl, br, u), v);
+        ctx.beginPath(); ctx.arc(pos[0], pos[1], dotR, 0, TAU); ctx.fill();
+      }
+    }
+  }
+
+  function easeOut(t) { return 1 - Math.pow(1 - t, 3); }
+
+  function rollDie(canvas, state, onDone, forcedFace) {
+    const face = forcedFace ?? (Math.floor(Math.random() * 6) + 1);
+    const [tRx, tRy] = FACE_ANGLES[face];
+    const fromRx = state.rx, fromRy = state.ry;
+    // Always go forward: 2 full spins + delta to target
+    const toRx = fromRx + TAU*2 + ((tRx - fromRx) % TAU + TAU) % TAU;
+    const toRy = fromRy + TAU*2 + ((tRy - fromRy) % TAU + TAU) % TAU;
+
+    const start = performance.now();
+    function frame(now) {
+      const t = Math.min(1, (now - start) / 1300);
+      const e = easeOut(t);
+      drawDie(canvas, fromRx + (toRx-fromRx)*e, fromRy + (toRy-fromRy)*e, 'all');
+      if (t < 1) {
+        requestAnimationFrame(frame);
+      } else {
+        drawDie(canvas, tRx, tRy, 'front');
+        state.rx = tRx; state.ry = tRy;
+        if (onDone) onDone();
+      }
+    }
+    requestAnimationFrame(frame);
+  }
+
+  const dicePage = document.getElementById('dicePage');
+  const c1 = document.getElementById('dice1');
+  const c2 = document.getElementById('dice2');
+  const ds1 = { rx: Math.PI/2, ry: 0 };       // face 2
+  const ds2 = { rx: 0,          ry: Math.PI/2 }; // face 4
+
+  function diceSize() {
+    // each die takes ~38% of the shorter viewport dimension, capped at 220px
+    return Math.min(220, Math.floor(Math.min(window.innerWidth, window.innerHeight) * 0.38));
+  }
+  function resizeDice() {
+    const s = diceSize();
+    [c1, c2].forEach(c => { c.width = s; c.height = s; });
+    drawDie(c1, ds1.rx, ds1.ry, 'front');
+    drawDie(c2, ds2.rx, ds2.ry, 'front');
+  }
+  resizeDice();
+  window.addEventListener('resize', resizeDice);
+
+  document.getElementById('diceLink').addEventListener('click', () => {
+    dicePage.style.display = 'flex';
+  });
+  document.getElementById('diceBack').addEventListener('click', () => {
+    dicePage.style.display = 'none';
+  });
+
+  // --- Bernd cheat mode ---
+  let cheatActive = false;
+  let lastCheatSum = null;
+  let cheatRollCount = 0;
+  let holdTimer = null;
+  let holdRafId = null;
+  let holdStart = null;
+  const HOLD_MS = 2400;
+
+  const berndWrap = document.getElementById('berndWrap');
+  const bernd     = document.getElementById('bernd');
+  const berndArc  = document.getElementById('berndArc');
+  const berndRing = document.getElementById('berndRing');
+  const CIRC = 182; // 2π * r ≈ 2π * 29
+
+  function animateRing(now) {
+    const frac = Math.min(1, (now - holdStart) / HOLD_MS);
+    berndArc.style.strokeDashoffset = CIRC * (1 - frac);
+    if (frac < 1) holdRafId = requestAnimationFrame(animateRing);
+  }
+
+  function startHold(e) {
+    e.preventDefault();
+    berndWrap.setPointerCapture(e.pointerId); // keep pointer even if finger drifts outside
+    if (holdTimer) return;
+    holdStart = performance.now();
+    berndRing.style.opacity = '1';
+    berndArc.style.strokeDashoffset = CIRC;
+    holdRafId = requestAnimationFrame(animateRing);
+    holdTimer = setTimeout(() => {
+      cheatActive = !cheatActive;
+      lastCheatSum = null;
+      cheatRollCount = 0;
+      bernd.style.filter = cheatActive ? 'drop-shadow(0 0 8px #fff)' : '';
+      bernd.style.transform = cheatActive ? 'scale(1.15)' : '';
+      cancelHold();
+    }, HOLD_MS);
+  }
+  function cancelHold() {
+    clearTimeout(holdTimer); holdTimer = null;
+    cancelAnimationFrame(holdRafId);
+    berndRing.style.opacity = '0';
+    berndArc.style.strokeDashoffset = CIRC;
+  }
+
+  berndWrap.addEventListener('pointerdown',   startHold);
+  berndWrap.addEventListener('pointerup',     cancelHold);
+  berndWrap.addEventListener('pointercancel', cancelHold);
+
+  function cheatRoll() {
+    cheatRollCount++;
+    let sum;
+
+    if (cheatRollCount === 1) {
+      sum = 8 + Math.floor(Math.random() * 5); // 8–12
+    } else if (cheatRollCount === 2) {
+      const maxSum = lastCheatSum - 1;
+      const minSum = Math.max(2, maxSum - 4);
+      sum = minSum + Math.floor(Math.random() * (maxSum - minSum + 1));
+    } else {
+      sum = 2 + Math.floor(Math.random() * 11);
+    }
+
+    lastCheatSum = sum;
+    const d1min = Math.max(1, sum - 6), d1max = Math.min(6, sum - 1);
+    const d1 = d1min + Math.floor(Math.random() * (d1max - d1min + 1));
+    const d2 = sum - d1;
+    return [d1, d2];
+  }
+
+  const rollSounds = [
+    'sounds/audio1.mp3',
+    'sounds/audio2.mp3',
+    'sounds/audio3.mp3',
+    'sounds/audio4.mp3'
+  ].map(src => { const a = new Audio(src); a.preload = 'auto'; return a; });
+
+  function playRollSound() {
+    const snd = rollSounds[Math.floor(Math.random() * rollSounds.length)];
+    snd.currentTime = 0;
+    snd.play().catch(() => {});
+  }
+
+  let rolling = false;
+  document.getElementById('rollBtn').addEventListener('click', () => {
+    if (rolling) return;
+    rolling = true;
+    playRollSound();
+    let done = 0;
+    const onDone = () => { if (++done === 2) rolling = false; };
+
+    if (cheatActive) {
+      const [d1, d2] = cheatRoll();
+      const wasRoll2 = cheatRollCount === 2;
+      rollDie(c1, ds1, onDone, d1);
+      rollDie(c2, ds2, () => {
+        onDone();
+        if (wasRoll2) {
+          cheatActive = false;
+          bernd.style.filter = '';
+          bernd.style.transform = '';
+        }
+      }, d2);
+    } else {
+      rollDie(c1, ds1, onDone);
+      rollDie(c2, ds2, onDone);
     }
   });
 

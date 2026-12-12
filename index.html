@@ -145,6 +145,21 @@
   .msg.error{ color:#ff7676; }
   .msg.success{ color:white; }
 
+  .model-link {
+    background:none; border:0; color:#aaa; cursor:pointer;
+    font:13px system-ui,sans-serif; text-decoration:underline; padding:10px;
+  }
+  .model-link:hover, .model-link:focus-visible { color:white; }
+  #collection {
+    margin:0; padding:0; width:100%; height:100%; max-width:none; max-height:none;
+    background:black; color:white; border:0;
+  }
+  #collection[open] { display:grid; grid-template-rows:1fr auto; text-align:center; }
+  #stage { position:relative; min-height:0; }
+  #stage canvas { position:absolute; inset:0; width:100%; height:100%; cursor:grab; touch-action:none; }
+  #stage canvas:active { cursor:grabbing; }
+  #modelStatus { position:absolute; top:48%; width:100%; z-index:1; pointer-events:none; }
+  #collection footer { padding:8px 0 max(16px,env(safe-area-inset-bottom)); font:13px system-ui; color:#aaa; }
 </style>
 </head>
 <body>
@@ -176,10 +191,23 @@
       <div id="msg" class="msg"></div>
 
       <div style="text-align:center; margin-top:-4px;">
+        <button class="model-link" id="viewModel" type="button">View collection</button>
         <span id="diceLink" style="font-size:13px; text-decoration:underline; cursor:pointer; color:#aaa; font-family: system-ui, -apple-system, sans-serif; text-transform:none; font-weight:normal; letter-spacing:normal;">Roll the dice</span>
       </div>
     </div>
   </div>
+
+  <dialog id="collection" aria-label="FW drop 3D viewer">
+    <div id="stage"><div id="modelStatus" role="status"></div></div>
+    <footer>
+      <div>Drag to rotate · Scroll or pinch to zoom</div>
+      <button class="model-link" id="zoomOut" aria-label="Zoom out" disabled>−</button>
+      <button class="model-link" id="zoomIn" aria-label="Zoom in" disabled>+</button>
+      <button class="model-link" id="resetModel">Reset view</button>
+      <button class="model-link" id="closeModel" autofocus>Go back</button>
+    </footer>
+  </dialog>
+  <script type="module" src="js/model-viewer.js"></script>
 
   <!-- DICE PAGE — canvas-based, zero CSS 3D transforms -->
   <div id="dicePage" style="
@@ -212,36 +240,18 @@
 
 <script>
   const timeEl = document.getElementById("time");
-  let lastSuccessfulTime = null;
-
-  async function fetchTime() {
-  try {
-    const res = await fetch("https://timeapi.io/api/Time/current/zone?timeZone=Europe/Berlin");
-    if (!res.ok) throw new Error("API error");
-
-    const data = await res.json();
-    const date = new Date(data.year, data.month - 1, data.day, data.hour, data.minute);
-
-    const dateOptions = { day: '2-digit', month: 'short', year: 'numeric' };
-    const timeOptions = { hour: '2-digit', minute: '2-digit' };
-
-    const formatted = `${date.toLocaleDateString("en-GB", dateOptions)} ${date.toLocaleTimeString("de-DE", timeOptions)}`;
-    document.getElementById("time").textContent = `${formatted} FM`;
-    lastSuccessfulTime = formatted;
-
-  } catch (err) {
-    if (lastSuccessfulTime) {
-      document.getElementById("time").textContent = `${lastSuccessfulTime} FM`;
-    } else {
-      document.getElementById("time").textContent = "Time unavailable";
-    }
+  const berlinDate = new Intl.DateTimeFormat('en-GB', {
+    day:'2-digit', month:'short', year:'numeric', timeZone:'Europe/Berlin'
+  });
+  const berlinTime = new Intl.DateTimeFormat('de-DE', {
+    hour:'2-digit', minute:'2-digit', timeZone:'Europe/Berlin'
+  });
+  function updateTime() {
+    const now = new Date();
+    timeEl.textContent = `${berlinDate.format(now)} ${berlinTime.format(now)} FM`;
   }
-}
-
-  // Fetch immediately and update every 6s
-  fetchTime();
-  setInterval(fetchTime, 20000);
-
+  updateTime();
+  setInterval(updateTime, 20000);
 
   // --- Splash timing ---
   const splash = document.getElementById('splash');
